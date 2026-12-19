@@ -3,7 +3,8 @@
   <h1>Smash Sync</h1>
   <p>Sincroniza tus mods de Super Smash Bros. Ultimate desde Windows a tu Switch por USB o microSD.</p>
   <p><strong>Windows x64</strong> · Rust · Interfaz en español · MTP experimental</p>
-  <a href="#primeros-pasos">Primeros pasos</a> · <a href="docs/GUIA.md">Guía de uso</a> · <a href="#compilar-en-windows">Compilar</a>
+  <p><a href="https://github.com/miguelfdz/smash-sync/releases/latest/download/SmashSync.exe"><strong>Descargar Smash Sync para Windows x64</strong></a></p>
+  <a href="https://github.com/miguelfdz/smash-sync/releases/latest">Notas de la versión y SHA-256</a> · <a href="docs/GUIA.md">Guía de uso</a> · <a href="#compilar-en-windows">Compilar</a>
 </div>
 
 ![Plan de sincronización con un mod nuevo, uno actualizado y otro para retirar](docs/images/plan.png)
@@ -15,7 +16,7 @@
 
 ## Primeros pasos
 
-1. [Compila el proyecto](#compilar-en-windows) y abre **SmashSync.exe**. El ejecutable funciona sin instalar Rust ni Python en el equipo de destino.
+1. [Descarga SmashSync.exe](https://github.com/miguelfdz/smash-sync/releases/latest/download/SmashSync.exe) y ábrelo. No necesitas instalar Rust ni Python. Si prefieres compilarlo, sigue las [instrucciones para Windows](#compilar-en-windows).
 2. En **Ajustes** elige la carpeta local que contiene tus mods. Puedes configurar una carpeta para respaldos y un acceso directo a MOSAIC.
 3. Para USB, inicia el servidor MTP en tu Switch, conecta el cable y pulsa **Detectar**. Comprueba que aparezca la microSD. Para una tarjeta conectada a la PC, configura la letra y la etiqueta de volumen.
 4. Compara las bibliotecas. Revisa cada alta, actualización y retirada antes de pulsar **Aplicar cambios**. Puedes salir después del análisis sin escribir en el Switch.
