@@ -23,7 +23,7 @@ fn load_settings() -> (Options, String) {
 
 enum Event {
     Line(String),
-    Detected(Option<String>, bool),
+    Detected(Option<String>, Result<Option<String>, String>),
     Done(Option<Preview>),
     Error(String),
 }
@@ -36,6 +36,7 @@ struct App {
     destination: String,
     source_info: String,
     target_info: String,
+    missing: Option<String>,
     options: Options,
     rx: Option<Receiver<Event>>,
     lines: Vec<String>,
@@ -159,9 +160,17 @@ impl App {
         self.execute(detecting, apply, false)
     }
     fn execute(&mut self, detecting: bool, apply: bool, recovery: bool) {
-        self.perform(detecting, apply, recovery, false);
+        self.perform(detecting, apply, recovery, false, None);
     }
-    fn perform(&mut self, detecting: bool, apply: bool, recovery: bool, seed_ref: bool) {
+    fn perform(
+        &mut self,
+        detecting: bool,
+        apply: bool,
+        recovery: bool,
+        seed_ref: bool,
+        prepare: Option<String>,
+    ) {
+        self.missing = None;
         let (tx, rx) = channel();
         self.rx = Some(rx);
         self.lines.clear();
@@ -197,8 +206,10 @@ impl App {
         let mut opts = self.options.clone();
         opts.apply = apply;
         let expected = self.preview.take().filter(|_| apply);
-        self.writing = apply;
-        self.status = if detecting {
+        self.writing = apply || prepare.is_some();
+        self.status = if prepare.is_some() {
+            "Preparando ultimate/mods"
+        } else if detecting {
             "Buscando dispositivos"
         } else if apply {
             "Comprobando el plan"
@@ -211,7 +222,12 @@ impl App {
                 let _ = tx.send(Event::Line(s));
             };
             let event = if detecting {
-                let (sd, mtp) = detect(&opts.label, &log);
+                let sd = if opts.mtp {
+                    None
+                } else {
+                    detect_card(&opts.label, &log)
+                };
+                let mtp = detect_mtp(&log, prepare.as_deref()).map_err(|e| format!("{e:#}"));
                 Event::Detected(sd, mtp)
             } else {
                 let result = if seed_ref {
@@ -242,16 +258,29 @@ impl App {
                     continue;
                 }
                 Event::Detected(sd, mtp) => {
-                    self.options.mtp = mtp && sd.is_none();
-                    self.status = if let Some(letter) = sd {
+                    self.options.mtp = sd.is_none() && (self.options.mtp || mtp.is_ok());
+                    if let Some(letter) = sd {
+                        self.destination.clear();
                         self.options.sd = letter;
-                        "MicroSD detectada"
-                    } else if mtp {
-                        "MTP detectado"
+                        self.status = "MicroSD detectada".into();
                     } else {
-                        "Sin dispositivo"
+                        match mtp {
+                            Ok(Some(key)) => {
+                                self.missing = Some(key);
+                                self.status = "Switch detectada · Falta la carpeta de mods".into();
+                                self.target_info = "Falta ultimate/mods en la microSD".into();
+                            }
+                            Ok(None) => {
+                                self.status = "MTP detectado".into();
+                                self.target_info = "Carpeta de mods disponible".into();
+                            }
+                            Err(e) => {
+                                self.record(e.clone());
+                                self.target_info = e;
+                                self.status = "Sin conexión MTP".into();
+                            }
+                        }
                     }
-                    .into();
                 }
                 Event::Done(p) => {
                     self.status = if self
@@ -381,6 +410,24 @@ fn primary(label: &str) -> Button<'_> {
         .fill(BLUE)
         .corner_radius(6)
         .min_size(vec2(152., 38.))
+}
+fn analysis_button(ready: bool, label: &str) -> Button<'_> {
+    if ready {
+        Button::new(label).min_size(vec2(152., 38.))
+    } else {
+        primary(label)
+    }
+}
+fn transfer_button(label: &str) -> Button<'_> {
+    Button::new(
+        RichText::new(label)
+            .size(17.)
+            .strong()
+            .color(Color::from_rgb(8, 36, 28)),
+    )
+    .fill(GREEN)
+    .corner_radius(8)
+    .min_size(vec2(232., 48.))
 }
 fn caption(label: &str) -> RichText {
     RichText::new(label)
@@ -530,7 +577,7 @@ impl App {
                     if self.seed_confirm{
                         ui.colored_label(AMBER,"Solo si ya verificaste que ambas bibliotecas son idénticas. Se usarán las huellas de la PC y se comprobarán los nombres de la SD.");
                         ui.horizontal(|ui|{
-                            if ui.button("Ya verifiqué el contenido, importar").clicked(){self.seed_confirm=false;self.options.quick=false;self.perform(false,false,false,true);self.page=0;}
+                            if ui.button("Ya verifiqué el contenido, importar").clicked(){self.seed_confirm=false;self.options.quick=false;self.perform(false,false,false,true,None);self.page=0;}
                             if ui.button("Cancelar").clicked(){self.seed_confirm=false;}
                         });
                     }
@@ -598,6 +645,7 @@ impl App {
             });
     }
     fn invalidate(&mut self) {
+        self.missing = None;
         self.preview = None;
         self.summary.clear();
         self.destination.clear();
@@ -638,9 +686,13 @@ impl App {
                         self.start(true, false);
                     }
                     let prev = self.options.mtp;
-                    ui.selectable_value(&mut self.options.mtp, true, "Switch por MTP");
+                    let scan = ui
+                        .selectable_value(&mut self.options.mtp, true, "Switch por MTP")
+                        .clicked();
                     ui.selectable_value(&mut self.options.mtp, false, "MicroSD");
-                    if self.options.mtp != prev {
+                    if scan {
+                        self.start(true, false);
+                    } else if self.options.mtp != prev {
                         self.invalidate();
                     }
                 });
@@ -710,17 +762,31 @@ impl App {
             }
         });
         ui.horizontal(|ui| {
+            if self.options.mtp && self.missing.is_some() {
+                if ui
+                    .add_enabled(!busy, primary("Crear ultimate/mods"))
+                    .clicked()
+                {
+                    let key = self.missing.take();
+                    self.perform(true, false, false, false, key);
+                }
+                ui.label("Solo crea las carpetas que faltan. No copia mods.");
+                return;
+            }
             let valid = !self.options.source.trim().is_empty()
                 && (self.options.mtp
                     || (!self.options.sd.is_empty() && !self.options.label.is_empty()));
             if ui
                 .add_enabled(
                     !busy && valid,
-                    primary(if self.options.mtp {
-                        "Análisis rápido"
-                    } else {
-                        "Analizar cambios"
-                    }),
+                    analysis_button(
+                        self.preview.is_some(),
+                        if self.options.mtp {
+                            "Análisis rápido"
+                        } else {
+                            "Analizar cambios"
+                        },
+                    ),
                 )
                 .clicked()
             {
@@ -739,21 +805,6 @@ impl App {
                 self.options.quick = false;
                 self.start(false, false);
             }
-            if ui
-                .add_enabled(
-                    !busy && self.preview.is_some(),
-                    Button::new(if self.preview.as_ref().is_some_and(Preview::resumed) {
-                        "Reanudar carga…"
-                    } else {
-                        "Aplicar cambios…"
-                    })
-                    .min_size(vec2(165., 38.)),
-                )
-                .clicked()
-            {
-                self.options.no_backup = self.options.backup_dir.is_empty();
-                self.confirm = true;
-            }
             if self.options.mtp
                 && ui
                     .add_enabled(!busy && valid, Button::new("Recuperar plan"))
@@ -764,9 +815,65 @@ impl App {
                 self.execute(false, false, true);
             }
         });
-        if self.options.mtp {
+        if self.options.mtp && self.missing.is_none() && self.preview.is_none() {
             ui.label(RichText::new("Rápido usa la referencia local. Si editaste la SD por fuera de Smash Sync, usa Verificar todo.").size(13.).color(MUTED));
         }
+    }
+    fn plan_ready(&mut self, ui: &mut egui::Ui) {
+        let resume = self.preview.as_ref().is_some_and(Preview::resumed);
+        let label = if resume {
+            "Reanudar transferencia"
+        } else if self.options.mtp {
+            "Transferir a la Switch"
+        } else {
+            "Transferir a la microSD"
+        };
+        card()
+            .fill(Color::from_rgb(19, 40, 35))
+            .stroke(Stroke::new(1_f32, Color::from_rgb(44, 112, 83)))
+            .inner_margin(12)
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.allocate_ui_with_layout(
+                        vec2(ui.available_width() - 246., 50.),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.y = 5.;
+                            let heading = if resume {
+                                "Plan recuperado"
+                            } else {
+                                "Plan listo"
+                            };
+                            let size = self
+                                .lines
+                                .iter()
+                                .rev()
+                                .find_map(|s| s.strip_prefix("Transferencia · "))
+                                .and_then(|s| s.split_once("    "))
+                                .map(|(n, _)| format!("   ·   {n}"))
+                                .unwrap_or_default();
+                            ui.label(
+                                RichText::new(format!("{heading}{size}"))
+                                    .size(18.)
+                                    .strong()
+                                    .color(GREEN),
+                            );
+                            ui.label(RichText::new(&self.summary).size(15.).strong());
+                        },
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui
+                            .add(transfer_button(label))
+                            .on_hover_text("Revisa las opciones y confirma antes de copiar.")
+                            .clicked()
+                        {
+                            self.options.no_backup = self.options.backup_dir.is_empty();
+                            self.confirm = true;
+                        }
+                    });
+                });
+            });
     }
     fn activity(&mut self, ui: &mut egui::Ui) {
         let busy = self.rx.is_some();
@@ -961,7 +1068,7 @@ impl App {
                 ui.label("Se apartarán los mods que solo estén en el destino. Mantén el Switch conectado y MOSAIC cerrado.");
                 ui.separator();
                 ui.horizontal(|ui| {
-                    if ui.add(primary("Sí, sincronizar")).clicked() {
+                    if ui.add(transfer_button(if self.preview.as_ref().is_some_and(Preview::resumed){"Confirmar y reanudar"}else{"Confirmar transferencia"})).clicked() {
                         self.confirm = false;
                         self.start(false, true);
                     }
@@ -1033,7 +1140,11 @@ impl eframe::App for App {
                 } else {
                     ui.label(RichText::new("Actividad").size(25.).strong());
                 }
-                self.activity(ui);
+                if self.preview.is_some() && !busy {
+                    self.plan_ready(ui);
+                } else {
+                    self.activity(ui);
+                }
                 ui.separator();
                 self.logs(ui);
             });
@@ -1073,6 +1184,7 @@ fn main() -> eframe::Result {
                 destination: String::new(),
                 source_info: String::new(),
                 target_info: String::new(),
+                missing: None,
                 options,
                 mosaic,
                 started: Instant::now(),

@@ -18,9 +18,9 @@
 
 1. [Descarga SmashSync.exe](https://github.com/miguelfdz/smash-sync/releases/latest/download/SmashSync.exe) y ábrelo. No necesitas instalar Rust ni Python. Si prefieres compilarlo, sigue las [instrucciones para Windows](#compilar-en-windows).
 2. En **Ajustes** elige la carpeta local que contiene tus mods. Puedes configurar una carpeta para respaldos y un acceso directo a MOSAIC.
-3. Para USB, inicia el servidor MTP en tu Switch, conecta el cable y pulsa **Detectar**. Comprueba que aparezca la microSD. Para una tarjeta conectada a la PC, configura la letra y la etiqueta de volumen.
-4. Compara las bibliotecas. Revisa cada alta, actualización y retirada antes de pulsar **Aplicar cambios**. Puedes salir después del análisis sin escribir en el Switch.
-5. Elige si quieres un respaldo completo en la PC y confirma. Mantén el dispositivo conectado hasta que finalice la operación.
+3. Para USB, inicia el servidor MTP en tu Switch, conecta el cable y pulsa **Switch por MTP**. Comprueba que aparezca la microSD. Si falta la carpeta de mods, pulsa **Crear ultimate/mods** para preparar la tarjeta sin copiar mods. Para una tarjeta conectada a la PC, configura la letra y la etiqueta de volumen.
+4. Compara las bibliotecas. En **Plan listo**, revisa las altas, actualizaciones y retiradas antes de pulsar **Transferir a la Switch** o **Transferir a la microSD**. Puedes salir después del análisis sin escribir en el Switch.
+5. Elige si quieres un respaldo completo en la PC y pulsa **Confirmar transferencia**. Mantén el dispositivo conectado hasta que finalice la operación.
 
 | Cuándo usarlo | Control | Qué comprueba |
 | --- | --- | --- |

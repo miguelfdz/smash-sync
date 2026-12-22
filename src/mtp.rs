@@ -149,46 +149,87 @@ impl Remote {
         )
     }
     pub fn open(log: Log) -> Result<Self> {
+        Self::connect(log, None)?.map_err(|_| {
+            anyhow::anyhow!(
+                "Switch detectada. Crea ultimate/mods desde la pantalla de sincronización."
+            )
+        })
+    }
+    fn connect(log: Log, prepare: Option<&str>) -> Result<Result<Self, String>> {
         let com = wpd::Com::init()?;
         let mut found = None;
         for info in wpd::list_devices()? {
             log(format!("MTP · {}", info.name));
-            let Ok(d) = Device::open(&info.id) else {
-                continue;
+            let d = match Device::open(&info.id) {
+                Ok(d) => d,
+                Err(e) => {
+                    log(format!("No se pudo abrir {} · {e:#}", info.name));
+                    continue;
+                }
             };
             for s in d.storages()? {
                 log(format!("Almacenamiento · {}", s.name));
-
                 if !switch_storage(&info.name, &s.name) {
                     continue;
                 }
-
-                let Ok(u) = folder(&d, &s.id, "ultimate") else {
-                    continue;
-                };
-                if find(&d, &u, "mods")?.is_none() {
-                    continue;
+                let sd = setup_storage(&info.name, &s.name);
+                if !sd {
+                    let Some(u) = find(&d, &s.id, "ultimate")? else {
+                        continue;
+                    };
+                    if find(&d, &u, "mods")?.is_none() {
+                        continue;
+                    }
                 }
                 ensure!(
                     found.is_none(),
-                    "Varios destinos MTP con ultimate/mods. Conecta solo el Switch."
+                    "Se detectaron varios destinos. Conecta solo una Switch."
                 );
-                found = Some((info.id.clone(), s.id, format!("{} / {}", info.name, s.name)));
+                found = Some((
+                    info.id.clone(),
+                    s.id,
+                    format!("{} / {}", info.name, s.name),
+                    sd,
+                ));
             }
         }
-        let (id, store, title) =
-            found.context("Sin destino con ultimate/mods. Activa MTP y conecta el cable USB.")?;
+        let (id, store, title, sd) =
+            found.context("No se encontró la microSD por MTP. Revisa DBI y el cable USB.")?;
         let d = Device::open(&id)?;
-        let ultimate = folder(&d, &store, "ultimate")?;
-        log(format!("Destino MTP · {title} / ultimate / mods"));
         let identity = format!("{id}:{store}:{title}");
-        Ok(Self {
+        let mut parent = store.clone();
+        for part in ["ultimate", "mods"] {
+            let child = match find(&d, &parent, part)? {
+                Some(x) => x,
+                None => {
+                    ensure!(sd, "No se encuentra ultimate/mods en la microSD.");
+                    let key = format!(
+                        "{identity}:{}:{}",
+                        d.serial_number().unwrap_or_default(),
+                        d.storage_info(&store)?.capacity
+                    );
+                    if !setup_allowed(prepare, &key)? {
+                        log(format!("Destino MTP · {title}"));
+                        log("Switch detectada · Falta ultimate/mods en la microSD".into());
+                        return Ok(Err(key));
+                    }
+                    d.create_folder(&parent, part)?;
+                    log(format!("Carpeta creada · {part}"));
+                    folder(&d, &parent, part)?
+                }
+            };
+            if part == "ultimate" {
+                parent = child;
+            }
+        }
+        log(format!("Destino MTP · {title} / ultimate / mods"));
+        Ok(Ok(Self {
             d,
             store,
-            ultimate,
+            ultimate: parent,
             identity,
             _com: com,
-        })
+        }))
     }
     fn walk(
         &self,
@@ -805,6 +846,43 @@ mod tests {
     }
 }
 
+fn setup_allowed(request: Option<&str>, current: &str) -> Result<bool> {
+    let Some(expected) = request else {
+        return Ok(false);
+    };
+    ensure!(
+        current == expected,
+        "El destino ha cambiado. Vuelve a detectar la Switch."
+    );
+    Ok(true)
+}
+pub(super) fn setup_storage(device: &str, storage: &str) -> bool {
+    switch_storage(device, storage)
+        && matches!(
+            storage.trim().to_ascii_lowercase().as_str(),
+            "1: sd card" | "sd card" | "microsd" | "1: microsd"
+        )
+}
+pub fn detect_mtp(log: Log, prepare: Option<&str>) -> Result<Option<String>> {
+    Ok(Remote::connect(log, prepare)?.err())
+}
+#[cfg(test)]
+#[test]
+fn setup_requires_matching_explicit_request() {
+    assert!(!setup_allowed(None, "a").unwrap());
+    assert!(setup_allowed(Some("a"), "b").is_err());
+    assert!(setup_allowed(Some("a"), "a").unwrap());
+    assert!(setup_storage("Switch", "1: SD Card"));
+    for store in [
+        "5: SD Card install",
+        "2: Nand USER",
+        "DBILogs",
+        "4: Installed games",
+    ] {
+        assert!(!setup_storage("Switch", store));
+    }
+    assert!(!setup_storage("Phone", "SD Card"));
+}
 pub(super) fn switch_storage(device: &str, storage: &str) -> bool {
     let label = storage.to_lowercase();
     if [
@@ -816,6 +894,10 @@ pub(super) fn switch_storage(device: &str, storage: &str) -> bool {
         "sistema",
         "save data",
         "gamecard",
+        "install",
+        "dbilogs",
+        "7: saves",
+        "8: album",
     ]
     .iter()
     .any(|x| label.contains(x))

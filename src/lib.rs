@@ -106,7 +106,8 @@ fn drive(input: &str) -> Result<PathBuf> {
     );
     Ok(format!("{}\\", s.to_ascii_uppercase()).into())
 }
-pub fn detect(label: &str, log: Log) -> (Option<String>, bool) {
+pub use mtp::detect_mtp;
+pub fn detect_card(label: &str, log: Log) -> Option<String> {
     let mut cards = vec![];
     for c in 'A'..='Z' {
         let root = drive(&format!("{c}:")).unwrap();
@@ -122,14 +123,18 @@ pub fn detect(label: &str, log: Log) -> (Option<String>, bool) {
     if cards.is_empty() {
         log(format!("Sin unidad {label} con ultimate/mods"));
     }
-    let mtp = match mtp::Remote::open(log) {
+    (cards.len() == 1).then(|| cards.remove(0))
+}
+pub fn detect(label: &str, log: Log) -> (Option<String>, bool) {
+    let card = detect_card(label, log);
+    let mtp = match detect_mtp(log, None) {
         Ok(_) => true,
         Err(e) => {
             log(format!("{e:#}"));
             false
         }
     };
-    ((cards.len() == 1).then(|| cards.remove(0)), mtp)
+    (card, mtp)
 }
 #[derive(PartialEq, Eq)]
 pub struct Preview {
